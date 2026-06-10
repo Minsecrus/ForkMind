@@ -4,11 +4,13 @@
 		Brain,
 		Download,
 		Hand,
+		Info,
 		LocateFixed,
 		MousePointer2,
 		RefreshCcw,
 		Search,
 		Upload,
+		X,
 		ZoomIn,
 		ZoomOut
 	} from '@lucide/svelte';
@@ -66,6 +68,8 @@
 		onExport,
 		onResetProject
 	}: Props = $props();
+
+	let infoOpen = $state(false);
 </script>
 
 <header class="topbar">
@@ -84,7 +88,7 @@
 	</div>
 
 	<div class="topbar-actions">
-		<div class="ai-controls" aria-label="AI 模型设置">
+		<div class="ai-controls nav-ai" aria-label="AI 模型设置">
 			<Bot size={17} />
 			<select
 				aria-label="AI provider"
@@ -174,7 +178,7 @@
 			{/if}
 		</div>
 
-		<div class="segmented" aria-label="画布模式">
+		<div class="segmented nav-mode" aria-label="画布模式">
 			<button
 				type="button"
 				class:active={canvasMode === 'select'}
@@ -193,24 +197,75 @@
 			</button>
 		</div>
 
-		<button type="button" class="icon-button" title="缩小" onclick={() => onZoomBy(-0.12)}>
+		<button type="button" class="icon-button nav-zoom" title="缩小" onclick={() => onZoomBy(-0.1)}>
 			<ZoomOut size={18} />
 		</button>
-		<span class="zoom-readout">{zoomPercent}%</span>
-		<button type="button" class="icon-button" title="放大" onclick={() => onZoomBy(0.12)}>
+		<span class="zoom-readout nav-zoom">{zoomPercent}%</span>
+		<button type="button" class="icon-button nav-zoom" title="放大" onclick={() => onZoomBy(0.1)}>
 			<ZoomIn size={18} />
 		</button>
-		<button type="button" class="icon-button" title="回到全图" onclick={onResetViewport}>
+		<button type="button" class="icon-button nav-view" title="全图" onclick={onResetViewport}>
 			<LocateFixed size={18} />
 		</button>
-		<button type="button" class="icon-button" title="导入项目" onclick={onImport}>
+		<button type="button" class="icon-button nav-file" title="导入项目" onclick={onImport}>
 			<Upload size={18} />
 		</button>
-		<button type="button" class="icon-button" title="导出 project.json" onclick={onExport}>
+		<button type="button" class="icon-button nav-file" title="导出 project.json" onclick={onExport}>
 			<Download size={18} />
 		</button>
-		<button type="button" class="icon-button danger" title="重置示例项目" onclick={onResetProject}>
+		<button
+			type="button"
+			class="icon-button danger nav-reset"
+			title="重置画布"
+			onclick={onResetProject}
+		>
 			<RefreshCcw size={18} />
 		</button>
+		<button
+			type="button"
+			class="icon-button nav-info"
+			title="关于 ForkMind"
+			onclick={() => (infoOpen = true)}
+		>
+			<Info size={18} />
+		</button>
 	</div>
+
+	{#if infoOpen}
+		<div
+			class="info-modal-backdrop"
+			role="presentation"
+			onclick={(event) => {
+				if (event.currentTarget === event.target) infoOpen = false;
+			}}
+		>
+			<div class="info-modal" role="dialog" aria-modal="true" aria-labelledby="forkmind-info-title">
+				<header class="info-modal-head">
+					<div>
+						<h2 id="forkmind-info-title">ForkMind</h2>
+						<p>分支式 AI 思维画布</p>
+					</div>
+					<button type="button" title="关闭" onclick={() => (infoOpen = false)}>
+						<X size={17} />
+					</button>
+				</header>
+
+				<div class="info-modal-body">
+					<p>
+						ForkMind 用节点和分支组织提问、回复、系统提示词、引用和附件，让不同思路可以并行展开。
+					</p>
+					<p>项目默认保存在浏览器本地；OpenAI-compatible 设置和 API key 也只存于当前浏览器。</p>
+					<p>点击节点卡片左上角头像可以选中节点，拖动左上角头像可以拖拽节点。</p>
+					<a
+						class="github-link"
+						href="https://github.com/Minsecrus/ForkMind"
+						target="_blank"
+						rel="noreferrer"
+					>
+						<span>https://github.com/Minsecrus/ForkMind</span>
+					</a>
+				</div>
+			</div>
+		</div>
+	{/if}
 </header>

@@ -12,7 +12,8 @@
 		NODE_GAP_X,
 		NODE_GAP_Y,
 		STORAGE_KEY,
-		WORLD_SIZE
+		WORLD_SIZE,
+		ZOOM_STEP
 	} from '$lib/forkmind/constants';
 	import {
 		buildContextPreview,
@@ -20,7 +21,6 @@
 		clamp,
 		edgeClass,
 		edgePath,
-		findBranchAnchor,
 		findPath,
 		getChildren,
 		getNode as findNode,
@@ -35,7 +35,8 @@
 		ensureStartNode,
 		normalizeProject,
 		now,
-		readAttachment
+		readAttachment,
+		uid
 	} from '$lib/forkmind/project';
 	import {
 		discoverOpenAICompatibleModels,
@@ -49,10 +50,23 @@
 		CanvasMode,
 		ContextPreview,
 		DragState,
+		EdgeType,
+		ForkMindEdge,
 		ForkMindNode,
 		ForkMindProject
 	} from '$lib/forkmind/types';
 	import { onMount } from 'svelte';
+
+	type NodeClipboard = {
+		nodes: ForkMindNode[];
+		edges: ForkMindEdge[];
+	};
+
+	type NodeContextMenu = {
+		nodeId: string;
+		x: number;
+		y: number;
+	};
 
 	let canvasRef = $state<HTMLElement | null>(null);
 	let attachmentInputRef = $state<HTMLInputElement | null>(null);
@@ -69,6 +83,8 @@
 	let aiSecrets = $state<AiSecrets>({});
 	let availableModels = $state<string[]>([]);
 	let modelDiscoveryState = $state<'idle' | 'loading' | 'failed'>('idle');
+	let nodeClipboard = $state<NodeClipboard | null>(null);
+	let contextMenu = $state<NodeContextMenu | null>(null);
 
 	let activeNodeId = $derived(selectedNodeIds[selectedNodeIds.length - 1] ?? null);
 	let minimap = $derived(buildMinimapModel(project, canvasSize, selectedNodeIds));
@@ -147,6 +163,18 @@
 			project.nodes = normalizedNodes;
 			touchProject();
 		}
+		const snappedZoom = snapZoom(project.viewport.zoom);
+		if (snappedZoom !== project.viewport.zoom) {
+			project.viewport.zoom = snappedZoom;
+			touchProject();
+		}
+		const snappedX = snapViewportOffset(project.viewport.x);
+		const snappedY = snapViewportOffset(project.viewport.y);
+		if (snappedX !== project.viewport.x || snappedY !== project.viewport.y) {
+			project.viewport.x = snappedX;
+			project.viewport.y = snappedY;
+			touchProject();
+		}
 	});
 
 	function touchProject() {
@@ -175,7 +203,9 @@
 		return Math.max(1, Math.floor(parsed));
 	}
 
-	function updateOpenAISettings(partial: Partial<Extract<AiProviderSettings, { provider: 'openai-compatible' }>>) {
+	function updateOpenAISettings(
+		partial: Partial<Extract<AiProviderSettings, { provider: 'openai-compatible' }>>
+	) {
 		const current =
 			project.settings.ai.provider === 'openai-compatible'
 				? project.settings.ai
@@ -249,13 +279,11 @@
 			const settings =
 				project.settings.ai.provider === 'openai-compatible' ? project.settings.ai : null;
 			const models = await discoverOpenAICompatibleModels(fetch, {
-					baseURL: settings?.baseURL,
-					apiKey: aiSecrets.openAICompatibleApiKey
+				baseURL: settings?.baseURL,
+				apiKey: aiSecrets.openAICompatibleApiKey
 			});
 
-			availableModels = models
-				.map((model) => model.id)
-				.filter((id): id is string => Boolean(id));
+			availableModels = models.map((model) => model.id).filter((id): id is string => Boolean(id));
 			if (project.settings.ai.provider === 'openai-compatible' && !project.settings.ai.model) {
 				updateAiModel(availableModels[0] ?? DEFAULT_OPENAI_MODEL);
 			}
@@ -306,6 +334,160 @@
 		}
 	}
 
+	function formatNodesForClipboard(nodes: ForkMindNode[]) {
+		return nodes
+			.map((node) => `## ${node.role}: ${node.title}\n\n${node.content}`.trim())
+			.join('\n\n---\n\n');
+	}
+
+	async function copySelectedNodesToClipboard() {
+		const nodes = selectedNodeIds
+			.map((nodeId) => getNode(nodeId))
+			.filter((node): node is ForkMindNode => Boolean(node));
+		if (nodes.length === 0) return;
+
+		const selected = new Set(nodes.map((node) => node.id));
+		nodeClipboard = {
+			nodes: nodes.map((node) => ({
+				...node,
+				position: { ...node.position },
+				size: node.size ? { ...node.size } : undefined,
+				attachments: node.attachments.map((attachment) => ({ ...attachment })),
+				references: node.references.map((reference) => ({ ...reference })),
+				contextOptions: { ...node.contextOptions }
+			})),
+			edges: project.edges
+				.filter((edge) => selected.has(edge.sourceNodeId) && selected.has(edge.targetNodeId))
+				.map((edge) => ({ ...edge }))
+		};
+
+		if (browser) {
+			await navigator.clipboard.writeText(formatNodesForClipboard(nodes)).catch(() => undefined);
+		}
+	}
+
+	function getAppendEdgeType(source: ForkMindNode, target: ForkMindNode): EdgeType | null {
+		if ((source.role === 'assistant' || source.role === 'system') && target.role === 'user') {
+			return 'continue';
+		}
+		return null;
+	}
+
+	function getClipboardRoots(clipboard: NodeClipboard) {
+		const copied = new Set(clipboard.nodes.map((node) => node.id));
+		const hasIncomingPathEdge = new Set(
+			clipboard.edges
+				.filter(
+					(edge) =>
+						(edge.type === 'continue' || edge.type === 'reply') &&
+						copied.has(edge.sourceNodeId) &&
+						copied.has(edge.targetNodeId)
+				)
+				.map((edge) => edge.targetNodeId)
+		);
+
+		return clipboard.nodes.filter((node) => !hasIncomingPathEdge.has(node.id));
+	}
+
+	function canAppendClipboardToNode(nodeId: string) {
+		if (!nodeClipboard) return false;
+		const target = getNode(nodeId);
+		const roots = getClipboardRoots(nodeClipboard);
+		if (!target || roots.length === 0 || roots.some((root) => root.role !== 'user')) return false;
+		return roots.every((root) => getAppendEdgeType(target, root) !== null);
+	}
+
+	function getAppendDisabledReason(nodeId: string) {
+		if (!nodeClipboard) return '先用 Ctrl+C 复制选中的节点';
+		const target = getNode(nodeId);
+		const roots = getClipboardRoots(nodeClipboard);
+		if (!target || roots.length === 0) return '没有可追加的复制内容';
+		if (roots.some((root) => root.role === 'assistant')) {
+			return '以 assistant 开头的片段不适合 append';
+		}
+		if (roots.some((root) => root.role !== 'user')) return 'append 片段需要从 user 节点开始';
+		if (roots.some((root) => !getAppendEdgeType(target, root))) {
+			return '只能追加到 assistant 或 Start 节点后面';
+		}
+		return '';
+	}
+
+	function appendClipboardToNode(nodeId: string) {
+		if (!nodeClipboard || !canAppendClipboardToNode(nodeId)) return;
+		const target = getNode(nodeId);
+		if (!target) return;
+
+		const roots = getClipboardRoots(nodeClipboard);
+		const minX = Math.min(...nodeClipboard.nodes.map((node) => node.position.x));
+		const minY = Math.min(...nodeClipboard.nodes.map((node) => node.position.y));
+		const targetSize = getNodeSize(target);
+		const basePosition = {
+			x: target.position.x + targetSize.width + NODE_GAP_X,
+			y: target.position.y
+		};
+		const idMap = new Map(nodeClipboard.nodes.map((node) => [node.id, uid('node')]));
+		const timestamp = now();
+		const clonedNodes = nodeClipboard.nodes.map((node) => ({
+			...node,
+			id: idMap.get(node.id) ?? uid('node'),
+			locked: false,
+			position: {
+				x: Math.round(basePosition.x + node.position.x - minX),
+				y: Math.round(basePosition.y + node.position.y - minY)
+			},
+			size: node.size ? { ...node.size } : undefined,
+			attachments: node.attachments.map((attachment) => ({
+				...attachment,
+				id: uid('attachment')
+			})),
+			references: node.references.map((reference) => ({
+				...reference,
+				nodeId: idMap.get(reference.nodeId) ?? reference.nodeId
+			})),
+			contextOptions: { ...node.contextOptions },
+			createdAt: timestamp,
+			updatedAt: timestamp
+		}));
+		const clonedEdges = nodeClipboard.edges
+			.map((edge) => {
+				const sourceNodeId = idMap.get(edge.sourceNodeId);
+				const targetNodeId = idMap.get(edge.targetNodeId);
+				if (!sourceNodeId || !targetNodeId) return null;
+				return {
+					...edge,
+					id: uid('edge'),
+					sourceNodeId,
+					targetNodeId,
+					createdAt: timestamp
+				};
+			})
+			.filter((edge): edge is ForkMindEdge => Boolean(edge));
+		const appendEdges = roots
+			.map((root) => {
+				const clonedRootId = idMap.get(root.id);
+				const edgeType = clonedRootId ? getAppendEdgeType(target, root) : null;
+				return edgeType && clonedRootId ? createEdge(edgeType, target.id, clonedRootId) : null;
+			})
+			.filter((edge): edge is ForkMindEdge => Boolean(edge));
+
+		project.nodes.push(...clonedNodes);
+		project.edges.push(...appendEdges, ...clonedEdges);
+		setSelection(clonedNodes.map((node) => node.id));
+		contextMenu = null;
+		touchProject();
+	}
+
+	function openNodeContextMenu(event: MouseEvent, nodeId: string) {
+		event.preventDefault();
+		event.stopPropagation();
+		if (!selectedNodeIds.includes(nodeId)) setSelection([nodeId]);
+		contextMenu = {
+			nodeId,
+			x: event.clientX,
+			y: event.clientY
+		};
+	}
+
 	function selectPathTo(nodeId: string, additive: boolean) {
 		if (!lastSelectedNodeId || lastSelectedNodeId === nodeId) {
 			setSelection(additive ? [...selectedNodeIds, nodeId] : [nodeId]);
@@ -323,6 +505,7 @@
 
 	function handleNodePointerDown(event: PointerEvent, nodeId: string) {
 		if (event.button !== 0) return;
+		contextMenu = null;
 		const target = event.target as HTMLElement;
 		if (
 			target.closest(
@@ -364,15 +547,36 @@
 
 	function handleCanvasPointerDown(event: PointerEvent) {
 		if (event.button !== 0) return;
+		contextMenu = null;
 		const target = event.target as HTMLElement;
-		if (target.closest('.node-card') || target.closest('button') || target.closest('input') || target.closest('details')) return;
+		if (
+			target.closest('.node-card') ||
+			target.closest('button') ||
+			target.closest('input') ||
+			target.closest('details')
+		)
+			return;
 
 		window.getSelection()?.removeAllRanges();
+		if (canvasMode === 'select') {
+			const world = screenToWorld(event.clientX, event.clientY);
+			dragState = {
+				type: 'box',
+				pointerId: event.pointerId,
+				additive: event.ctrlKey || event.metaKey,
+				startWorld: world,
+				currentWorld: world,
+				moved: false
+			};
+			return;
+		}
+
 		dragState = {
 			type: 'pan',
 			pointerId: event.pointerId,
 			startClient: { x: event.clientX, y: event.clientY },
-			startViewport: { ...project.viewport }
+			startViewport: { ...project.viewport },
+			moved: false
 		};
 	}
 
@@ -403,8 +607,15 @@
 		}
 
 		if (dragState.type === 'pan') {
-			project.viewport.x = dragState.startViewport.x + event.clientX - dragState.startClient.x;
-			project.viewport.y = dragState.startViewport.y + event.clientY - dragState.startClient.y;
+			const clientDistance = Math.hypot(
+				event.clientX - dragState.startClient.x,
+				event.clientY - dragState.startClient.y
+			);
+			dragState.moved = dragState.moved || clientDistance > 3;
+			setViewportPosition(
+				dragState.startViewport.x + event.clientX - dragState.startClient.x,
+				dragState.startViewport.y + event.clientY - dragState.startClient.y
+			);
 			touchProject();
 			return;
 		}
@@ -443,6 +654,10 @@
 			}
 		}
 
+		if (dragState.type === 'pan' && !dragState.moved) {
+			setSelection([]);
+		}
+
 		window.getSelection()?.removeAllRanges();
 		dragState = null;
 	}
@@ -454,12 +669,10 @@
 		const localX = event.clientX - rect.left;
 		const localY = event.clientY - rect.top;
 		const before = screenToWorld(event.clientX, event.clientY);
-		const delta = -event.deltaY * 0.0012;
-		const nextZoom = clamp(project.viewport.zoom * (1 + delta), MIN_ZOOM, MAX_ZOOM);
+		const nextZoom = snapZoom(project.viewport.zoom + (event.deltaY > 0 ? -ZOOM_STEP : ZOOM_STEP));
 
 		project.viewport.zoom = nextZoom;
-		project.viewport.x = localX - before.x * nextZoom;
-		project.viewport.y = localY - before.y * nextZoom;
+		setViewportPosition(localX - before.x * nextZoom, localY - before.y * nextZoom);
 		touchProject();
 	}
 
@@ -472,35 +685,62 @@
 		if (event.key === 'Delete' || event.key === 'Backspace') {
 			deleteSelectedNodes();
 		}
+		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
+			event.preventDefault();
+			void copySelectedNodesToClipboard();
+		}
 		if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
 			event.preventDefault();
 			exportProject();
 		}
+		if (event.key === 'Escape') {
+			contextMenu = null;
+		}
 	}
 
 	function zoomBy(delta: number) {
-		const nextZoom = clamp(project.viewport.zoom + delta, MIN_ZOOM, MAX_ZOOM);
+		const nextZoom = snapZoom(project.viewport.zoom + delta);
 		const centerBefore = {
 			x: (canvasSize.width / 2 - project.viewport.x) / project.viewport.zoom,
 			y: (canvasSize.height / 2 - project.viewport.y) / project.viewport.zoom
 		};
 		project.viewport.zoom = nextZoom;
-		project.viewport.x = canvasSize.width / 2 - centerBefore.x * nextZoom;
-		project.viewport.y = canvasSize.height / 2 - centerBefore.y * nextZoom;
+		setViewportPosition(
+			canvasSize.width / 2 - centerBefore.x * nextZoom,
+			canvasSize.height / 2 - centerBefore.y * nextZoom
+		);
 		touchProject();
 	}
 
 	function resetViewport() {
 		const bounds = getWorldBounds(project);
-		const zoom = clamp(
+		const fittedZoom = clamp(
 			Math.min(canvasSize.width / (bounds.width + 260), canvasSize.height / (bounds.height + 260)),
 			MIN_ZOOM,
-			1.1
+			1
 		);
+		const zoom = snapZoom(fittedZoom);
 		project.viewport.zoom = zoom;
-		project.viewport.x = canvasSize.width / 2 - (bounds.x + bounds.width / 2) * zoom;
-		project.viewport.y = canvasSize.height / 2 - (bounds.y + bounds.height / 2) * zoom;
+		setViewportPosition(
+			canvasSize.width / 2 - (bounds.x + bounds.width / 2) * zoom,
+			canvasSize.height / 2 - (bounds.y + bounds.height / 2) * zoom
+		);
 		touchProject();
+	}
+
+	function snapViewportOffset(value: number) {
+		const pixelRatio = browser && typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+		return Math.round(value * pixelRatio) / pixelRatio;
+	}
+
+	function setViewportPosition(x: number, y: number) {
+		project.viewport.x = snapViewportOffset(x);
+		project.viewport.y = snapViewportOffset(y);
+	}
+
+	function snapZoom(value: number) {
+		const stepped = Math.round(value / ZOOM_STEP) * ZOOM_STEP;
+		return Number(clamp(stepped, MIN_ZOOM, MAX_ZOOM).toFixed(2));
 	}
 
 	function getNextBranchPosition(anchorId: string | null) {
@@ -530,14 +770,10 @@
 		return node;
 	}
 
-	function addBranchFromNode(nodeId: string) {
-		const anchorId = findBranchAnchor(project, nodeId);
-		const node = createQuestionNode(anchorId, '换一个角度继续追问...', '新分支');
-		requestAnimationFrame(() => generateReply(node.id));
-	}
-
-	function addFollowUpFromAssistant(nodeId: string, content: string) {
-		const node = createQuestionNode(nodeId, content, '继续追问');
+	function addFollowUpFromNode(nodeId: string, content: string) {
+		const source = getNode(nodeId);
+		const title = source?.role === 'system' ? '起点问题' : '继续追问';
+		const node = createQuestionNode(nodeId, content, title);
 		requestAnimationFrame(() => generateReply(node.id));
 	}
 
@@ -634,15 +870,22 @@
 		return {
 			language: project.settings.language,
 			baseURL:
-				project.settings.ai.provider === 'openai-compatible' ? project.settings.ai.baseURL : undefined,
+				project.settings.ai.provider === 'openai-compatible'
+					? project.settings.ai.baseURL
+					: undefined,
 			apiKey: aiSecrets.openAICompatibleApiKey,
-			model: project.settings.ai.provider === 'openai-compatible' ? project.settings.ai.model : undefined,
+			model:
+				project.settings.ai.provider === 'openai-compatible'
+					? project.settings.ai.model
+					: undefined,
 			temperature:
 				project.settings.ai.provider === 'openai-compatible'
 					? project.settings.ai.temperature
 					: undefined,
 			maxTokens:
-				project.settings.ai.provider === 'openai-compatible' ? project.settings.ai.maxTokens : undefined,
+				project.settings.ai.provider === 'openai-compatible'
+					? project.settings.ai.maxTokens
+					: undefined,
 			currentNode: {
 				id: user.id,
 				role: user.role,
@@ -768,7 +1011,8 @@
 	function addReferenceFromSelection(nodeId: string) {
 		const targetId = selectedNodeIds.find((id) => id !== nodeId);
 		const node = getNode(nodeId);
-		if (!node || !targetId || node.references.some((reference) => reference.nodeId === targetId)) return;
+		if (!node || !targetId || node.references.some((reference) => reference.nodeId === targetId))
+			return;
 
 		node.references.push({
 			nodeId: targetId,
@@ -786,7 +1030,11 @@
 		node.references = node.references.filter((reference) => reference.nodeId !== referenceId);
 		project.edges = project.edges.filter(
 			(edge) =>
-				!(edge.type === 'reference' && edge.sourceNodeId === nodeId && edge.targetNodeId === referenceId)
+				!(
+					edge.type === 'reference' &&
+					edge.sourceNodeId === nodeId &&
+					edge.targetNodeId === referenceId
+				)
 		);
 		node.updatedAt = now();
 		touchProject();
@@ -822,6 +1070,11 @@
 	}
 
 	async function copyNodeText(nodeId: string) {
+		if (selectedNodeIds.includes(nodeId) && selectedNodeIds.length > 1) {
+			await copySelectedNodesToClipboard();
+			return;
+		}
+
 		const node = getNode(nodeId);
 		if (!node || !browser) return;
 		const text = `${node.title}\n\n${node.content}`;
@@ -853,7 +1106,13 @@
 	}
 
 	function resetProject() {
-		project = createInitialProject();
+		const currentSettings = project.settings;
+		project = {
+			...createInitialProject(),
+			settings: {
+				...currentSettings
+			}
+		};
 		selectedNodeIds = [];
 		lastSelectedNodeId = null;
 		aiStatus = {};
@@ -970,6 +1229,17 @@
 					>
 						<path d="M0,0 L0,6 L9,3 z" />
 					</marker>
+					<marker
+						id="reply-arrow"
+						markerWidth="10"
+						markerHeight="10"
+						refX="8"
+						refY="3"
+						orient="auto"
+						markerUnits="strokeWidth"
+					>
+						<path d="M0,0 L0,6 L9,3 z" />
+					</marker>
 				</defs>
 				{#each project.edges as edge (edge.id)}
 					{@const path = edgePath(project, edge)}
@@ -977,7 +1247,11 @@
 						<path
 							class={edgeClass(edge)}
 							d={path}
-							marker-end={edge.type === 'reference' ? 'url(#reference-arrow)' : 'url(#arrow)'}
+							marker-end={edge.type === 'reference'
+								? 'url(#reference-arrow)'
+								: edge.type === 'reply'
+									? 'url(#reply-arrow)'
+									: 'url(#arrow)'}
 						/>
 					{/if}
 				{/each}
@@ -998,11 +1272,10 @@
 					{selectedNodeIds}
 					referenceLookup={(nodeId) => getNode(nodeId) as ForkMindNode | null}
 					onPointerDown={handleNodePointerDown}
+					onContextMenu={openNodeContextMenu}
 					onTitleInput={updateNodeTitle}
 					onContentInput={updateNodeContent}
-					onAddBranch={addBranchFromNode}
-					onFollowUp={addFollowUpFromAssistant}
-					onGenerateReply={generateReply}
+					onFollowUp={addFollowUpFromNode}
 					onRetryReply={retryReply}
 					onPickAttachment={triggerAttachmentPicker}
 					onTogglePinned={togglePinned}
@@ -1033,5 +1306,21 @@
 			accept="application/json,.json"
 			onchange={handleProjectImport}
 		/>
+
+		{#if contextMenu}
+			<div class="node-context-menu" style={`left:${contextMenu.x}px;top:${contextMenu.y}px;`}>
+				<button
+					type="button"
+					disabled={!canAppendClipboardToNode(contextMenu.nodeId)}
+					title={getAppendDisabledReason(contextMenu.nodeId)}
+					onclick={() => appendClipboardToNode(contextMenu?.nodeId ?? '')}
+				>
+					Append copied nodes
+					{#if nodeClipboard}
+						<span>{nodeClipboard.nodes.length}</span>
+					{/if}
+				</button>
+			</div>
+		{/if}
 	</main>
 </div>

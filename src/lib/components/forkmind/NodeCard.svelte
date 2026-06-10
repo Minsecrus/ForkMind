@@ -1,24 +1,29 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import {
 		AlertTriangle,
 		Ban,
 		Bot,
 		Brain,
+		ChevronsDown,
+		ChevronsUp,
+		Code2,
 		Copy,
+		Eye,
 		FileText,
 		FileUp,
-		GitBranch,
 		Link2,
 		LoaderCircle,
 		Paperclip,
 		Pin,
 		PinOff,
 		RefreshCcw,
-		Sparkles,
+		SendHorizontal,
 		Trash2,
 		User
 	} from '@lucide/svelte';
 	import MarkdownView from './MarkdownView.svelte';
+	import { START_NODE_ID } from '$lib/forkmind/constants';
 	import { formatBytes, getNodeSize, roleLabel } from '$lib/forkmind/graph';
 	import type { AiState, ForkMindNode } from '$lib/forkmind/types';
 
@@ -29,11 +34,10 @@
 		selectedNodeIds: string[];
 		referenceLookup: (nodeId: string) => ForkMindNode | null;
 		onPointerDown: (event: PointerEvent, nodeId: string) => void;
+		onContextMenu: (event: MouseEvent, nodeId: string) => void;
 		onTitleInput: (nodeId: string, value: string) => void;
 		onContentInput: (nodeId: string, value: string) => void;
-		onAddBranch: (nodeId: string) => void;
 		onFollowUp: (nodeId: string, content: string) => void;
-		onGenerateReply: (nodeId: string) => void;
 		onRetryReply: (nodeId: string) => void;
 		onPickAttachment: (nodeId: string) => void;
 		onTogglePinned: (nodeId: string) => void;
@@ -52,11 +56,10 @@
 		selectedNodeIds,
 		referenceLookup,
 		onPointerDown,
+		onContextMenu,
 		onTitleInput,
 		onContentInput,
-		onAddBranch,
 		onFollowUp,
-		onGenerateReply,
 		onRetryReply,
 		onPickAttachment,
 		onTogglePinned,
@@ -71,8 +74,27 @@
 	let size = $derived(getNodeSize(node));
 	let canReference = $derived(selectedNodeIds.filter((id) => id !== node.id).length > 0);
 	let isLocked = $derived(Boolean(node.locked));
+	let isStart = $derived(node.id === START_NODE_ID);
+	let canFollowUp = $derived(node.role === 'assistant' || isStart);
+	let followUpPlaceholder = $derived(isStart ? '从 Start 开始提问...' : '继续追问...');
+	let hasLongContent = $derived.by(() => {
+		const content = node.content.trim();
+		if (!content) return false;
+
+		const lines = content.split(/\r?\n/);
+		const longestLine = Math.max(0, ...lines.map((line) => Array.from(line.trim()).length));
+		return content.length > 520 || lines.length > 10 || longestLine > 120;
+	});
 	let followUpDraft = $state('');
 	let contentMode = $state<'preview' | 'raw'>('preview');
+	let userContentEditing = $state(false);
+	let contentTextareaRef = $state<HTMLTextAreaElement | null>(null);
+	let contentExpanded = $state(true);
+	let showContentMode = $derived(node.role !== 'user');
+	let editingContent = $derived(
+		contentMode === 'raw' || (node.role === 'user' && userContentEditing)
+	);
+	let contentCollapsed = $derived(hasLongContent && !contentExpanded);
 
 	function stopInteractivePointer(event: PointerEvent) {
 		event.stopPropagation();
@@ -101,6 +123,14 @@
 		onFollowUp(node.id, content);
 		followUpDraft = '';
 	}
+
+	async function startContentEdit() {
+		if (node.role !== 'user') return;
+		userContentEditing = true;
+		contentExpanded = true;
+		await tick();
+		contentTextareaRef?.focus();
+	}
 </script>
 
 <section
@@ -109,8 +139,11 @@
 	class:excluded={node.contextOptions.excluded}
 	role="group"
 	aria-label={`${roleLabel(node.role)}节点：${node.title}`}
-	style={`left:${node.position.x}px;top:${node.position.y}px;width:${size.width}px;min-height:${size.height}px;`}
+	data-node-id={node.id}
+	data-node-role={node.role}
+	style={`left:${node.position.x}px;top:${node.position.y}px;width:${size.width}px;`}
 	onpointerdown={(event) => onPointerDown(event, node.id)}
+	oncontextmenu={(event) => onContextMenu(event, node.id)}
 >
 	<div class="node-head">
 		<div class="role-icon" title={roleLabel(node.role)}>
@@ -130,6 +163,23 @@
 			onpointerdown={stopInteractivePointer}
 			oninput={(event) => onTitleInput(node.id, event.currentTarget.value)}
 		/>
+
+		{#if showContentMode}
+			<button
+				type="button"
+				class="mode-toggle"
+				title={contentMode === 'preview' ? '切换到 Raw' : '切换到 Preview'}
+				aria-label={contentMode === 'preview' ? '切换到 Raw' : '切换到 Preview'}
+				onpointerdown={stopInteractivePointer}
+				onclick={() => (contentMode = contentMode === 'preview' ? 'raw' : 'preview')}
+			>
+				{#if contentMode === 'preview'}
+					<Code2 size={15} />
+				{:else}
+					<Eye size={15} />
+				{/if}
+			</button>
+		{/if}
 
 		<div class="node-badges">
 			{#if aiState === 'generating'}
@@ -156,44 +206,42 @@
 		</div>
 	</div>
 
-	<div class="content-toolbar">
-		<div class="content-mode" aria-label="节点内容格式">
-			<button
-				type="button"
-				class:active={contentMode === 'preview'}
-				onpointerdown={stopInteractivePointer}
-				onclick={() => (contentMode = 'preview')}
-			>
-				Preview
-			</button>
-			<button
-				type="button"
-				class:active={contentMode === 'raw'}
-				onpointerdown={stopInteractivePointer}
-				onclick={() => (contentMode = 'raw')}
-			>
-				Raw
-			</button>
-		</div>
-	</div>
-
-	{#if contentMode === 'raw'}
+	{#if editingContent}
 		<textarea
+			bind:this={contentTextareaRef}
 			class="node-content raw-content"
+			class:collapsed={contentCollapsed}
 			aria-label="节点内容"
 			value={node.content}
 			onpointerdown={stopInteractivePointer}
 			oninput={(event) => onContentInput(node.id, event.currentTarget.value)}
+			onblur={() => {
+				if (node.role === 'user') userContentEditing = false;
+			}}
 			use:autosize
 			placeholder="写下这个节点的内容"
 		></textarea>
 	{:else}
 		<div
 			class="node-content preview-content"
+			class:editable-preview={node.role === 'user'}
+			class:collapsed={contentCollapsed}
 			role="textbox"
-			aria-readonly="true"
+			aria-readonly={node.role === 'user' ? 'false' : 'true'}
 			tabindex="0"
-			onpointerdown={stopInteractivePointer}
+			onpointerdown={(event) => {
+				stopInteractivePointer(event);
+				if (node.role === 'user') event.preventDefault();
+			}}
+			onclick={(event) => {
+				event.stopPropagation();
+				void startContentEdit();
+			}}
+			onkeydown={(event) => {
+				if (node.role !== 'user' || (event.key !== 'Enter' && event.key !== ' ')) return;
+				event.preventDefault();
+				void startContentEdit();
+			}}
 		>
 			{#if node.content.trim()}
 				<MarkdownView content={node.content} nodeId={node.id} />
@@ -241,14 +289,17 @@
 	{/if}
 
 	<div class="node-actions">
-		<button type="button" title="新分支" onclick={() => onAddBranch(node.id)}>
-			<GitBranch size={16} />
-			<span>新分支</span>
-		</button>
-		{#if node.role === 'user'}
-			<button type="button" title="继续追问" onclick={() => onGenerateReply(node.id)}>
-				<Sparkles size={16} />
-				<span>回复</span>
+		{#if hasLongContent}
+			<button
+				type="button"
+				title={contentExpanded ? '折叠内容' : '展开内容'}
+				onclick={() => (contentExpanded = !contentExpanded)}
+			>
+				{#if contentExpanded}
+					<ChevronsUp size={16} />
+				{:else}
+					<ChevronsDown size={16} />
+				{/if}
 			</button>
 		{/if}
 		<button type="button" title="复制文字" onclick={() => onCopyText(node.id)}>
@@ -293,19 +344,24 @@
 			</button>
 		{/if}
 		{#if !isLocked}
-			<button type="button" class="danger-action" title="删除节点" onclick={() => onDeleteNode(node.id)}>
+			<button
+				type="button"
+				class="danger-action"
+				title="删除节点"
+				onclick={() => onDeleteNode(node.id)}
+			>
 				<Trash2 size={16} />
 			</button>
 		{/if}
 	</div>
 
-	{#if node.role === 'assistant'}
+	{#if canFollowUp}
 		<div class="follow-up-box">
 			<textarea
-				aria-label="继续追问"
+				aria-label={isStart ? '从 Start 开始提问' : '继续追问'}
 				bind:value={followUpDraft}
 				use:autosize
-				placeholder="继续追问..."
+				placeholder={followUpPlaceholder}
 				onpointerdown={stopInteractivePointer}
 				onkeydown={(event) => {
 					if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submitFollowUp();
@@ -318,7 +374,7 @@
 				onclick={submitFollowUp}
 				disabled={!followUpDraft.trim()}
 			>
-				<Sparkles size={16} />
+				<SendHorizontal size={16} />
 			</button>
 		</div>
 	{/if}

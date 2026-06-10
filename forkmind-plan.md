@@ -45,30 +45,30 @@ ForkMind 是一个本地优先的 AI 思维画布工具。它把线性聊天变�
 建议节点结构：
 
 ```ts
-type NodeRole = "user" | "assistant" | "system";
+type NodeRole = 'user' | 'assistant' | 'system';
 
 type ForkMindNode = {
-  id: string;
-  role: NodeRole;
-  title: string;
-  content: string;
-  position: {
-    x: number;
-    y: number;
-  };
-  size?: {
-    width: number;
-    height: number;
-  };
-  attachments: Attachment[];
-  references: NodeReference[];
-  contextOptions: {
-    pinned?: boolean;
-    excluded?: boolean;
-    includeAttachments?: boolean;
-  };
-  createdAt: string;
-  updatedAt: string;
+	id: string;
+	role: NodeRole;
+	title: string;
+	content: string;
+	position: {
+		x: number;
+		y: number;
+	};
+	size?: {
+		width: number;
+		height: number;
+	};
+	attachments: Attachment[];
+	references: NodeReference[];
+	contextOptions: {
+		pinned?: boolean;
+		excluded?: boolean;
+		includeAttachments?: boolean;
+	};
+	createdAt: string;
+	updatedAt: string;
 };
 ```
 
@@ -80,9 +80,9 @@ type ForkMindNode = {
 
 ```ts
 type EdgeType =
-  | "continue"  // 从一个上下文继续提出用户问题
-  | "reply"     // assistant 对 user 的回复
-  | "reference"; // 手动引用其他节点作为上下文
+	| 'continue' // 从一个上下文继续提出用户问题
+	| 'reply' // assistant 对 user 的回复
+	| 'reference'; // 手动引用其他节点作为上下文
 ```
 
 语义规则：
@@ -142,9 +142,9 @@ Assistant A
 
 ```ts
 type NodeReference = {
-  nodeId: string;
-  mode: "context";
-  includeAttachments?: boolean;
+	nodeId: string;
+	mode: 'context';
+	includeAttachments?: boolean;
 };
 ```
 
@@ -174,13 +174,13 @@ MVP 只实现 `mode: "context"`。
 
 ```ts
 type Attachment = {
-  id: string;
-  name: string;
-  mime: string;
-  size: number;
-  kind: "text" | "unsupported";
-  extractedText?: string;
-  createdAt: string;
+	id: string;
+	name: string;
+	mime: string;
+	size: number;
+	kind: 'text' | 'unsupported';
+	extractedText?: string;
+	createdAt: string;
 };
 ```
 
@@ -274,22 +274,22 @@ my-project.forkmind/
 
 ```ts
 type ForkMindProject = {
-  schemaVersion: 1;
-  id: string;
-  name: string;
-  createdAt: string;
-  updatedAt: string;
-  viewport: {
-    x: number;
-    y: number;
-    zoom: number;
-  };
-  nodes: ForkMindNode[];
-  edges: ForkMindEdge[];
-  settings: {
-    language: "zh-CN" | "en-US";
-    mockAI: boolean;
-  };
+	schemaVersion: 1;
+	id: string;
+	name: string;
+	createdAt: string;
+	updatedAt: string;
+	viewport: {
+		x: number;
+		y: number;
+		zoom: number;
+	};
+	nodes: ForkMindNode[];
+	edges: ForkMindEdge[];
+	settings: {
+		language: 'zh-CN' | 'en-US';
+		mockAI: boolean;
+	};
 };
 ```
 
@@ -297,11 +297,11 @@ type ForkMindProject = {
 
 ```ts
 type ForkMindEdge = {
-  id: string;
-  type: EdgeType;
-  sourceNodeId: string;
-  targetNodeId: string;
-  createdAt: string;
+	id: string;
+	type: EdgeType;
+	sourceNodeId: string;
+	targetNodeId: string;
+	createdAt: string;
 };
 ```
 

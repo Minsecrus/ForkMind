@@ -93,18 +93,6 @@ export function findContinueParent(project: ForkMindProject, nodeId: string) {
 	return continueParent?.id ?? null;
 }
 
-export function findBranchAnchor(project: ForkMindProject, nodeId: string | null) {
-	if (!nodeId) {
-		const assistant = project.nodes.find((node) => node.role === 'assistant');
-		return assistant?.id ?? project.nodes[0]?.id ?? null;
-	}
-
-	const node = getNode(project, nodeId);
-	if (!node) return project.nodes[0]?.id ?? null;
-	if (node.role === 'user') return findContinueParent(project, node.id);
-	return node.id;
-}
-
 export function findPath(project: ForkMindProject, startId: string, endId: string) {
 	const queue = [startId];
 	const previous = new Map<string, string | null>([[startId, null]]);
@@ -116,7 +104,9 @@ export function findPath(project: ForkMindProject, startId: string, endId: strin
 
 		const neighbors = project.edges
 			.filter((edge) => edge.sourceNodeId === current || edge.targetNodeId === current)
-			.flatMap((edge) => (edge.sourceNodeId === current ? [edge.targetNodeId] : [edge.sourceNodeId]));
+			.flatMap((edge) =>
+				edge.sourceNodeId === current ? [edge.targetNodeId] : [edge.sourceNodeId]
+			);
 
 		for (const neighbor of neighbors) {
 			if (previous.has(neighbor)) continue;

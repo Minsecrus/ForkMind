@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
+	import hljs from 'highlight.js';
+	import 'highlight.js/styles/github.css';
 	import katex from 'katex';
-	import { marked } from 'marked';
+	import { marked, Renderer } from 'marked';
 	import { tick } from 'svelte';
 	import 'katex/dist/katex.min.css';
 
@@ -22,6 +24,21 @@
 			.replace(/>/g, '&gt;')
 			.replace(/"/g, '&quot;')
 			.replace(/'/g, '&#39;');
+
+	const markdownRenderer = new Renderer();
+	markdownRenderer.code = ({ text, lang }: Parameters<Renderer['code']>[0]) => {
+		const language = lang?.trim().split(/\s+/)[0] ?? '';
+		const highlighted =
+			language && hljs.getLanguage(language)
+				? hljs.highlight(text, { language, ignoreIllegals: true })
+				: hljs.highlightAuto(text);
+		const languageClass = highlighted.language ?? language;
+		const codeClass = ['hljs', languageClass ? `language-${escapeHtml(languageClass)}` : '']
+			.filter(Boolean)
+			.join(' ');
+
+		return `<pre><code class="${codeClass}">${highlighted.value}</code></pre>`;
+	};
 
 	function collectToken<T>(collection: T[], value: T, prefix: string) {
 		const token = `FORKMIND_${prefix}_${collection.length}_TOKEN`;
@@ -69,7 +86,8 @@
 		let rendered = marked.parse(math.source, {
 			async: false,
 			breaks: true,
-			gfm: true
+			gfm: true,
+			renderer: markdownRenderer
 		}) as string;
 
 		for (const [index, diagram] of diagrams.entries()) {

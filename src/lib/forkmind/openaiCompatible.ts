@@ -225,7 +225,9 @@ export async function streamOpenAICompatibleReply(
 	if (!response.ok) {
 		const detail = await response.text().catch(() => '');
 		const suffix = detail ? `\n${detail.slice(0, 800)}` : '';
-		throw new Error(`OpenAI-compatible provider failed: ${response.status} ${response.statusText}${suffix}`);
+		throw new Error(
+			`OpenAI-compatible provider failed: ${response.status} ${response.statusText}${suffix}`
+		);
 	}
 
 	if (!response.body) {

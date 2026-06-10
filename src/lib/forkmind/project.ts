@@ -22,7 +22,7 @@ export const uid = (prefix: string) =>
 
 const DEFAULT_SYSTEM_INSTRUCTION = `# ForkMind System Instruction
 
-你是一个运行在分支式思维画布中的 AI 协作者。你的目标不是把对话推进成单一路径，而是帮助用户把问题拆开、比较分支、保留上下文边界，并产出可以继续扩展的节点内容。
+你是一个运行在分支式思维画布中的 AI 协作者。你的目标是帮助用户把问题拆开、比较分支、保留上下文边界，并产出可以继续扩展的节点内容。
 
 ## 工作方式
 - 优先回答当前用户节点的问题；把上游路径当作主线背景，把引用节点和固定节点当作补充背景。
@@ -121,21 +121,18 @@ export function ensureStartNode(nodes: ForkMindNode[]) {
 
 export function createInitialProject(): ForkMindProject {
 	const createdAt = now();
-	const userId = uid('node');
-	const assistantId = uid('node');
-	const branchId = uid('node');
-	const startNode = createStartNode();
+	const startNode = createStartNode({ x: 0, y: 0 });
 
 	return {
 		schemaVersion: 1,
 		id: uid('project'),
-		name: 'ForkMind 项目',
+		name: 'ForkMind',
 		createdAt,
 		updatedAt: createdAt,
 		viewport: {
-			x: 180,
+			x: 280,
 			y: 120,
-			zoom: 0.92
+			zoom: 1
 		},
 		settings: {
 			language: 'zh-CN',
@@ -144,37 +141,8 @@ export function createInitialProject(): ForkMindProject {
 				provider: 'mock'
 			}
 		},
-		nodes: [
-			startNode,
-			createNode({
-				id: userId,
-				role: 'user',
-				title: '起点问题',
-				content: '我想把一次线性对话拆成几个可以并行比较的思路分支。',
-				position: { x: 0, y: 80 }
-			}),
-			createNode({
-				id: assistantId,
-				role: 'assistant',
-				title: 'Mock 回复',
-				content:
-					'这是基于当前分支路径生成的模拟回复。\n\n你可以从这里继续追问，也可以在同一个父级下开一个新分支，让不同思路彼此不污染。',
-				position: { x: 420, y: 80 }
-			}),
-			createNode({
-				id: branchId,
-				role: 'user',
-				title: '另一个分支',
-				content: '如果我要先验证画布交互，第一版哪些能力最关键？',
-				position: { x: 840, y: 260 },
-				references: [{ nodeId: START_NODE_ID, mode: 'context', includeAttachments: true }]
-			})
-		],
-		edges: [
-			createEdge('reply', userId, assistantId),
-			createEdge('continue', assistantId, branchId),
-			createEdge('reference', branchId, START_NODE_ID)
-		]
+		nodes: [startNode],
+		edges: []
 	};
 }
 
@@ -184,32 +152,35 @@ export function normalizeProject(value: unknown): ForkMindProject {
 	const candidate = value as Partial<ForkMindProject>;
 	if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return fallback;
 
-	const nodes = ensureStartNode(candidate.nodes
-		.filter((node): node is ForkMindNode => Boolean(node && node.id && node.role && node.position))
-		.map((node) => ({
-			...node,
-			locked: node.id === START_NODE_ID || Boolean(node.locked),
-			size: node.size ?? { width: NODE_WIDTH, height: NODE_HEIGHT },
-			attachments: node.attachments ?? [],
-			references: node.references ?? [],
-			contextOptions: {
-				pinned: Boolean(node.contextOptions?.pinned),
-				excluded: Boolean(node.contextOptions?.excluded),
-				includeAttachments: node.contextOptions?.includeAttachments !== false
-			}
-		})));
+	const nodes = ensureStartNode(
+		candidate.nodes
+			.filter((node): node is ForkMindNode =>
+				Boolean(node && node.id && node.role && node.position)
+			)
+			.map((node) => ({
+				...node,
+				locked: node.id === START_NODE_ID || Boolean(node.locked),
+				size: node.size ?? { width: NODE_WIDTH, height: NODE_HEIGHT },
+				attachments: node.attachments ?? [],
+				references: node.references ?? [],
+				contextOptions: {
+					pinned: Boolean(node.contextOptions?.pinned),
+					excluded: Boolean(node.contextOptions?.excluded),
+					includeAttachments: node.contextOptions?.includeAttachments !== false
+				}
+			}))
+	);
 
 	return {
 		schemaVersion: 1,
 		id: candidate.id ?? uid('project'),
-		name: candidate.name ?? 'ForkMind 项目',
+		name: candidate.name ?? 'ForkMind',
 		createdAt: candidate.createdAt ?? now(),
 		updatedAt: candidate.updatedAt ?? now(),
 		viewport: candidate.viewport ?? fallback.viewport,
 		nodes,
-		edges: candidate.edges.filter(
-			(edge): edge is ForkMindEdge =>
-				Boolean(edge && edge.id && edge.type && edge.sourceNodeId && edge.targetNodeId)
+		edges: candidate.edges.filter((edge): edge is ForkMindEdge =>
+			Boolean(edge && edge.id && edge.type && edge.sourceNodeId && edge.targetNodeId)
 		),
 		settings: {
 			language: candidate.settings?.language ?? 'zh-CN',

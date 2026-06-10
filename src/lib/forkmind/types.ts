@@ -172,6 +172,7 @@ export type DragState =
 			pointerId: number;
 			startClient: Point;
 			startViewport: Point;
+			moved: boolean;
 	  }
 	| {
 			type: 'box';
