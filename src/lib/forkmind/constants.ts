@@ -1,0 +1,16 @@
+export const NODE_WIDTH = 320;
+export const NODE_HEIGHT = 190;
+export const NODE_MAX_AUTO_WIDTH = 760;
+export const START_NODE_ID = 'start';
+export const NODE_GAP_X = 120;
+export const NODE_GAP_Y = 240;
+export const WORLD_SIZE = 7600;
+export const MIN_ZOOM = 0.35;
+export const MAX_ZOOM = 1.65;
+export const STORAGE_KEY = 'forkmind.localProject.v1';
+export const AI_SECRET_STORAGE_KEY = 'forkmind.aiSecrets.v1';
+export const MAP_WIDTH = 220;
+export const MAP_HEIGHT = 148;
+export const MAP_PADDING = 12;
+export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+export const DEFAULT_OPENAI_MODEL = 'gpt-5.5';
